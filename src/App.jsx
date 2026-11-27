@@ -1,9 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import confetti from 'canvas-confetti';
+import Navbar from './components/Navbar';
+import Footer from './components/Footer';
 import Header from './components/Header';
 import CityBackdrop from './components/CityBackdrop';
-import ParkingLot from './components/ParkingLot';
+import ParkingLot3D from './components/ParkingLot3D';
+import DesktopSidebar from './components/DesktopSidebar';
 import Controls from './components/Controls';
+import GaragePage from './components/GaragePage';
+import LevelMapPage from './components/LevelMapPage';
+import AchievementsPage from './components/AchievementsPage';
+import GuidePage from './components/GuidePage';
 import WinModal from './components/WinModal';
 import GameOverModal from './components/GameOverModal';
 import SettingsModal from './components/SettingsModal';
@@ -13,6 +20,13 @@ import { checkExitPath, getHintVehicle } from './services/puzzleLogic';
 import { sounds } from './services/sound';
 
 export default function App() {
+  // Navigation & View Mode
+  const [activeTab, setActiveTab] = useState('play'); // 'play', 'levels', 'garage', 'achievements', 'guide'
+  const [viewMode, setViewMode] = useState(() => {
+    // Default to 'desktop' if screen width is >= 768px, else 'mobile'
+    return window.innerWidth >= 768 ? 'desktop' : 'mobile';
+  });
+
   // Saved persistence states
   const [currentLevelId, setCurrentLevelId] = useState(() => {
     return Number(localStorage.getItem('parking_lvl')) || 1;
@@ -32,7 +46,7 @@ export default function App() {
   });
   const [muted, setMuted] = useState(false);
 
-  // Active game session states
+  // Active puzzle session
   const currentLevel = LEVELS.find((l) => l.id === currentLevelId) || LEVELS[0];
   const [vehicles, setVehicles] = useState(currentLevel.vehicles);
   const [lives, setLives] = useState(3);
@@ -51,7 +65,12 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isLevelSelectOpen, setIsLevelSelectOpen] = useState(false);
 
-  // Sync to localStorage
+  // Calculate total stars
+  const totalStars = useMemo(() => {
+    return Object.values(levelStars).reduce((sum, s) => sum + s, 0);
+  }, [levelStars]);
+
+  // Sync state to localStorage
   useEffect(() => {
     localStorage.setItem('parking_lvl', currentLevelId);
   }, [currentLevelId]);
@@ -68,7 +87,7 @@ export default function App() {
     localStorage.setItem('parking_stars', JSON.stringify(levelStars));
   }, [levelStars]);
 
-  // Load level fresh
+  // Load a level fresh
   const loadLevel = useCallback((lvlId) => {
     const lvl = LEVELS.find((l) => l.id === lvlId) || LEVELS[0];
     setCurrentLevelId(lvl.id);
@@ -88,7 +107,7 @@ export default function App() {
     loadLevel(currentLevelId);
   }, [currentLevelId, loadLevel]);
 
-  // Show temporary toast message
+  // Temporary toast feedback
   const showToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -96,59 +115,53 @@ export default function App() {
     }, 2200);
   };
 
-  // Handle vehicle tap / unparking attempt
+  // Vehicle unparking / click handler
   const handleVehicleClick = (vehicle) => {
     if (isWin || isGameOver || exitingVehicleId || collidingVehicleId) return;
 
     sounds.init();
     sounds.resume();
 
-    // Check exit clearance
     const result = checkExitPath(vehicle, vehicles, currentLevel.grid);
 
     if (result.canExit) {
-      // Clear path! Vehicle zooms out
+      // Clear path! 3D drive out animation
       sounds.playEngine();
-      setTimeout(() => sounds.playExit(), 100);
+      setTimeout(() => sounds.playExit(), 80);
 
       setExitingVehicleId(vehicle.id);
       if (hintedVehicleId === vehicle.id) {
         setHintedVehicleId(null);
       }
 
-      // Record to undo stack
       setUndoStack((prev) => [
         ...prev,
         {
           type: 'exit',
-          vehicle: { ...vehicle },
-          prevLives: lives
+          vehicle: { ...vehicle }
         }
       ]);
       setMoves((m) => m + 1);
 
-      // Animate driving off
       setTimeout(() => {
         const remaining = vehicles.filter((v) => v.id !== vehicle.id);
         setVehicles(remaining);
         setExitingVehicleId(null);
 
-        // Check if all vehicles cleared
         if (remaining.length === 0) {
           handleLevelComplete();
         }
-      }, 400);
+      }, 450);
     } else {
-      // Collision! Bump into blocking vehicle
+      // 3D Collision Bumper Recoil
       sounds.playBump();
-      setTimeout(() => sounds.playHonk(), 50);
+      setTimeout(() => sounds.playHonk(), 40);
 
       setCollidingVehicleId(vehicle.id);
       setTimeout(() => {
         setCollidingVehicleId(null);
       }, 450);
 
-      // Deduct 1 life
       const nextLives = lives - 1;
       setLives(nextLives);
       showToast('⚠️ Bump! Path is blocked by another vehicle.');
@@ -162,25 +175,19 @@ export default function App() {
     }
   };
 
-  // Handle slide maneuver
+  // Drag slide handler
   const handleVehicleSlide = (vehicle, direction) => {
-    // If player drags along axis, check if space is available
     if (isWin || isGameOver || exitingVehicleId || collidingVehicleId) return;
-
-    // For simplicity and clarity in Phase 1 2D: tapping sends the vehicle forward.
-    // If dragged in forward direction, trigger exit attempt:
     if (direction === vehicle.direction) {
       handleVehicleClick(vehicle);
     }
   };
 
-  // Level completion logic
+  // Level Win
   const handleLevelComplete = () => {
     sounds.playWin();
-
-    // Calculate stars: 3 stars if 3 lives, 2 stars if 2 lives, 1 star if 1 life
     const starsWon = Math.max(1, lives);
-    const coinsReward = 50 + starsWon * 10;
+    const coinsReward = 50 + starsWon * 15;
 
     setCoins((c) => c + coinsReward);
     setLevelStars((prev) => ({
@@ -194,17 +201,16 @@ export default function App() {
 
     setIsWin(true);
 
-    // Confetti celebration
     try {
       confetti({
-        particleCount: 80,
-        spread: 70,
+        particleCount: 90,
+        spread: 80,
         origin: { y: 0.6 }
       });
     } catch {}
   };
 
-  // Hint button handler (costs 50 coins)
+  // Hint handler
   const handleHint = () => {
     if (coins < 50) {
       sounds.playBump();
@@ -217,14 +223,14 @@ export default function App() {
       setCoins((c) => c - 50);
       sounds.playHint();
       setHintedVehicleId(hint.vehicle.id);
-      showToast(`💡 Hint: ${hint.vehicle.name} is ready to exit!`);
+      showToast(`💡 Hint: ${hint.vehicle.name} has a clear exit!`);
     } else {
       sounds.playBump();
       showToast('No vehicle has a direct unblocked exit currently.');
     }
   };
 
-  // Undo button handler
+  // Undo handler
   const handleUndo = () => {
     if (undoStack.length === 0) return;
 
@@ -239,7 +245,7 @@ export default function App() {
     }
   };
 
-  // Revive with 50 coins
+  // Revive handler
   const handleRevive = () => {
     if (coins < 50) {
       sounds.playBump();
@@ -252,129 +258,224 @@ export default function App() {
     showToast('❤️ Revived with full hearts!');
   };
 
-  // Toggle sound
+  // Sound toggle
   const handleToggleMute = () => {
     sounds.muted = !sounds.muted;
     setMuted(sounds.muted);
   };
 
+  // View mode toggle
+  const handleToggleViewMode = () => {
+    sounds.playClick();
+    setViewMode((vm) => (vm === 'desktop' ? 'mobile' : 'desktop'));
+  };
+
+  // Keyboard shortcuts (Desktop)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (activeTab !== 'play' || isWin || isGameOver) return;
+      const key = e.key.toLowerCase();
+      if (key === 'h') {
+        handleHint();
+      } else if (key === 'z') {
+        handleUndo();
+      } else if (key === 'r') {
+        loadLevel(currentLevelId);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeTab, isWin, isGameOver, coins, vehicles, undoStack, currentLevelId, loadLevel]);
+
   return (
-    <div className="game-screen-wrapper">
-      <div className="mobile-phone-frame">
-        {/* Top Header Bar */}
-        <Header
-          level={currentLevel.id}
-          lives={lives}
-          maxLives={3}
-          coins={coins}
-          onAddCoins={(amount) => setCoins((c) => c + amount)}
-          onOpenLevelSelect={() => setIsLevelSelectOpen(true)}
-          onRestart={() => loadLevel(currentLevelId)}
-        />
+    <div className={`app-root-container layout-${viewMode}`}>
+      {/* Top Global Navigation Bar */}
+      <Navbar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        coins={coins}
+        onAddCoins={(amount) => setCoins((c) => c + amount)}
+        totalStars={totalStars}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        viewMode={viewMode}
+        onToggleViewMode={handleToggleViewMode}
+      />
 
-        {/* Backdrop Skyline */}
-        <CityBackdrop />
+      {/* Main Content Area */}
+      <main className="main-viewport">
+        {/* TAB 1: 3D PLAY ARENA */}
+        {activeTab === 'play' && (
+          <div className="play-scene-layout">
+            {/* Desktop Left HUD Sidebar */}
+            {viewMode === 'desktop' && (
+              <DesktopSidebar
+                currentLevel={currentLevel}
+                vehiclesCount={vehicles.length}
+                totalVehicles={currentLevel.vehicles.length}
+                moves={moves}
+                lives={lives}
+                coins={coins}
+                onHint={handleHint}
+                onUndo={handleUndo}
+                onRestart={() => loadLevel(currentLevelId)}
+                onOpenLevelSelect={() => setIsLevelSelectOpen(true)}
+                canUndo={undoStack.length > 0}
+                hintCost={50}
+              />
+            )}
 
-        {/* Level Name & Subtitle banner */}
-        <div className="level-info-bar">
-          <span className="level-title-badge">{currentLevel.name}</span>
-          <span className="level-subtitle-text">{currentLevel.subtitle}</span>
-        </div>
+            {/* Central 3D Stage / Mobile Frame Container */}
+            <div className={`game-arena-wrapper arena-${viewMode}`}>
+              {/* Header HUD (In mobile mode or top of arena) */}
+              <Header
+                level={currentLevel.id}
+                lives={lives}
+                maxLives={3}
+                coins={coins}
+                onAddCoins={(amount) => setCoins((c) => c + amount)}
+                onOpenLevelSelect={() => setIsLevelSelectOpen(true)}
+                onRestart={() => loadLevel(currentLevelId)}
+              />
 
-        {/* Central Parking Lot Puzzle Arena */}
-        <div className="parking-stage">
-          <ParkingLot
-            gridConfig={currentLevel.grid}
-            vehicles={vehicles}
-            hintedVehicleId={hintedVehicleId}
-            collidingVehicleId={collidingVehicleId}
-            exitingVehicleId={exitingVehicleId}
-            onVehicleClick={handleVehicleClick}
-            onVehicleSlide={handleVehicleSlide}
-          />
-        </div>
+              {/* Skyline Sunset Backdrop */}
+              <CityBackdrop />
 
-        {/* Bottom Control Bar */}
-        <Controls
-          onHint={handleHint}
-          onUndo={handleUndo}
-          onRestart={() => loadLevel(currentLevelId)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          canUndo={undoStack.length > 0}
-          hintCost={50}
-          coins={coins}
-        />
+              {/* Subtitle Bar */}
+              <div className="level-info-bar">
+                <span className="level-title-badge">{currentLevel.name}</span>
+                <span className="level-subtitle-text">{currentLevel.subtitle}</span>
+              </div>
 
-        {/* Feedback Toast */}
-        {toastMessage && (
-          <div className="toast-notification animate-bounce-in">
-            {toastMessage}
+              {/* Central 3D Isometric Parking Lot Arena */}
+              <div className="parking-stage-3d">
+                <ParkingLot3D
+                  gridConfig={currentLevel.grid}
+                  vehicles={vehicles}
+                  hintedVehicleId={hintedVehicleId}
+                  collidingVehicleId={collidingVehicleId}
+                  exitingVehicleId={exitingVehicleId}
+                  onVehicleClick={handleVehicleClick}
+                  onVehicleSlide={handleVehicleSlide}
+                />
+              </div>
+
+              {/* Bottom Mobile / Arena Controls */}
+              <Controls
+                onHint={handleHint}
+                onUndo={handleUndo}
+                onRestart={() => loadLevel(currentLevelId)}
+                onOpenSettings={() => setIsSettingsOpen(true)}
+                canUndo={undoStack.length > 0}
+                hintCost={50}
+                coins={coins}
+              />
+            </div>
           </div>
         )}
 
-        {/* Win Modal */}
-        {isWin && (
-          <WinModal
-            level={currentLevel.id}
-            stars={Math.max(1, lives)}
-            moves={moves}
-            coinsEarned={50 + Math.max(1, lives) * 10}
-            hasNextLevel={currentLevelId < LEVELS.length}
-            onNextLevel={() => setCurrentLevelId((l) => l + 1)}
-            onReplay={() => loadLevel(currentLevelId)}
-            onLevelSelect={() => {
-              setIsWin(false);
-              setIsLevelSelectOpen(true);
-            }}
-          />
-        )}
-
-        {/* Game Over Modal */}
-        {isGameOver && (
-          <GameOverModal
-            level={currentLevel.id}
-            coins={coins}
-            onRevive={handleRevive}
-            onRestart={() => loadLevel(currentLevelId)}
-            onLevelSelect={() => {
-              setIsGameOver(false);
-              setIsLevelSelectOpen(true);
-            }}
-          />
-        )}
-
-        {/* Settings Modal */}
-        {isSettingsOpen && (
-          <SettingsModal
-            muted={muted}
-            onToggleMute={handleToggleMute}
-            onClose={() => setIsSettingsOpen(false)}
-            onOpenLevelSelect={() => {
-              setIsSettingsOpen(false);
-              setIsLevelSelectOpen(true);
-            }}
-            onResetProgress={() => {
-              localStorage.clear();
-              setUnlockedLevel(1);
-              setCurrentLevelId(1);
-              setCoins(100);
-              setLevelStars({});
-              loadLevel(1);
-            }}
-          />
-        )}
-
-        {/* Level Select Modal */}
-        {isLevelSelectOpen && (
-          <LevelSelectModal
+        {/* TAB 2: LEVEL MAP CAMPAIGN */}
+        {activeTab === 'levels' && (
+          <LevelMapPage
             currentLevel={currentLevelId}
             unlockedLevel={unlockedLevel}
             levelStars={levelStars}
-            onSelectLevel={(lvlId) => loadLevel(lvlId)}
-            onClose={() => setIsLevelSelectOpen(false)}
+            onSelectLevel={(lvlId) => {
+              loadLevel(lvlId);
+              setActiveTab('play');
+            }}
+            onBackToPlay={() => setActiveTab('play')}
           />
         )}
-      </div>
+
+        {/* TAB 3: 3D GARAGE & VEHICLE SHOWROOM */}
+        {activeTab === 'garage' && (
+          <GaragePage onBackToPlay={() => setActiveTab('play')} />
+        )}
+
+        {/* TAB 4: ACHIEVEMENTS & TROPHIES */}
+        {activeTab === 'achievements' && (
+          <AchievementsPage onBackToPlay={() => setActiveTab('play')} />
+        )}
+
+        {/* TAB 5: HOW TO PLAY & RULES GUIDE */}
+        {activeTab === 'guide' && (
+          <GuidePage onBackToPlay={() => setActiveTab('play')} />
+        )}
+      </main>
+
+      {/* Global Site Footer */}
+      <Footer onSelectTab={setActiveTab} />
+
+      {/* Floating Feedback Toast */}
+      {toastMessage && (
+        <div className="toast-notification animate-bounce-in">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Win Modal */}
+      {isWin && (
+        <WinModal
+          level={currentLevel.id}
+          stars={Math.max(1, lives)}
+          moves={moves}
+          coinsEarned={50 + Math.max(1, lives) * 15}
+          hasNextLevel={currentLevelId < LEVELS.length}
+          onNextLevel={() => setCurrentLevelId((l) => l + 1)}
+          onReplay={() => loadLevel(currentLevelId)}
+          onLevelSelect={() => {
+            setIsWin(false);
+            setActiveTab('levels');
+          }}
+        />
+      )}
+
+      {/* Game Over Modal */}
+      {isGameOver && (
+        <GameOverModal
+          level={currentLevel.id}
+          coins={coins}
+          onRevive={handleRevive}
+          onRestart={() => loadLevel(currentLevelId)}
+          onLevelSelect={() => {
+            setIsGameOver(false);
+            setActiveTab('levels');
+          }}
+        />
+      )}
+
+      {/* Settings Modal */}
+      {isSettingsOpen && (
+        <SettingsModal
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onClose={() => setIsSettingsOpen(false)}
+          onOpenLevelSelect={() => {
+            setIsSettingsOpen(false);
+            setActiveTab('levels');
+          }}
+          onResetProgress={() => {
+            localStorage.clear();
+            setUnlockedLevel(1);
+            setCurrentLevelId(1);
+            setCoins(100);
+            setLevelStars({});
+            loadLevel(1);
+          }}
+        />
+      )}
+
+      {/* Level Select Modal */}
+      {isLevelSelectOpen && (
+        <LevelSelectModal
+          currentLevel={currentLevelId}
+          unlockedLevel={unlockedLevel}
+          levelStars={levelStars}
+          onSelectLevel={(lvlId) => loadLevel(lvlId)}
+          onClose={() => setIsLevelSelectOpen(false)}
+        />
+      )}
     </div>
   );
 }
